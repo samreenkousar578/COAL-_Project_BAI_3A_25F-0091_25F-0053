@@ -217,7 +217,7 @@ flag_zone       db 0,0,0,0,1,2,3,3,4,4,4,4
 %include "items.asm"            ; Module 12
 %include "ui.asm"               ; Module 13
 %include "states.asm"           ; Modules 14, 15
-%include "sound.asm"
+%include "sounds.asm"
 %include "polish.asm"
 
 
