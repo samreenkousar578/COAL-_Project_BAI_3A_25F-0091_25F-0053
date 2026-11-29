@@ -1,146 +1,225 @@
-; =====================================================================
-; File    : video.asm
-; Modules : 1 and 2 - DOS helpers, video mode, PutPixel, FillRect
-; Note    : included by mario.asm
-; =====================================================================
+; ============================================================
+; FILE: src/video.asm
+; VGA Mode 13h Setup & Double-Buffered Drawing
+; ============================================================
 
-; Procedure : WaitForKey
-; Purpose   : Wait until the user presses any key (BIOS INT 16h).
-; Inputs    : none
-; Outputs   : none
-; Registers : none changed
-WaitForKey:
-        push ax
-        xor  ax, ax             ; AH = 00h: wait for keystroke
-        int  16h
-        pop  ax
-        ret
+; ------------------------------------------------------------
+; SetVideoMode: switches screen to 320x200 256-color Mode 13h
+; ------------------------------------------------------------
+SetVideoMode:
+    push ax
+    mov ax, 0013h
+    int 10h
+    pop ax
+    ret
 
-; Procedure : RestoreTextMode
-; Purpose   : Switch the display back to 80x25 text mode (mode 03h).
-; Inputs    : none
-; Outputs   : none
-; Registers : none changed
-RestoreTextMode:
-        push ax
-        mov  ax, 0003h          ; AH=00h set mode, AL=03h text mode
-        int  10h
-        pop  ax
-        ret
+; ------------------------------------------------------------
+; SetTextMode: restores standard 80x25 text mode (03h) on exit
+; ------------------------------------------------------------
+SetTextMode:
+    push ax
+    mov ax, 0003h
+    int 10h
+    pop ax
+    ret
 
-; Procedure : ExitToDos
-; Purpose   : Terminate the program and return to DOS.
-; Inputs    : none
-; Outputs   : none (does not return)
-; Registers : AX changed (program ends)
-ExitToDos:
-        mov  ax, 4C00h          ; AH=4Ch terminate, AL=00h return code
-        int  21h
-
-; Procedure : SetVideoMode13
-; Purpose   : Switch to VGA Mode 13h (320x200, 256 colours).
-; Inputs    : none
-; Outputs   : none
-; Registers : none changed
-SetVideoMode13:
-        push ax
-        mov  ax, 0013h          ; AH=00h set mode, AL=13h graphics
-        int  10h
-        pop  ax
-        ret
-
-; Procedure : PutPixel
-; Purpose   : Draw one pixel into the frame buffer.
-; Inputs    : stack: x, y, colour (words), pushed in this order
-; Outputs   : none
-; Registers : none changed. Callee removes 3 parameters (ret 6).
-; Stack     : [bp+8]=x  [bp+6]=y  [bp+4]=colour
+; ------------------------------------------------------------
+; PutPixel: draws a single pixel into [fb_seg]
+; Stack args: [bp+8]=x, [bp+6]=y, [bp+4]=color, ret 6
+; ------------------------------------------------------------
 PutPixel:
-        push bp
-        mov  bp, sp
-        push ax
-        push bx
-        push di
-        push es
+    push bp
+    mov bp, sp
+    push ax
+    push bx
+    push dx
+    push di
+    push es
 
-        mov  es, [frame_seg]    ; ES -> frame buffer
+    mov bx, [bp + 8]            ; x
+    mov dx, [bp + 6]            ; y
+    mov al, [bp + 4]            ; color
 
-        mov  bx, [bp+6]         ; BX = y
-        mov  ax, bx
-        shl  ax, 8              ; y * 256
-        shl  bx, 6              ; y * 64
-        add  ax, bx             ; y * 320
-        add  ax, [bp+8]         ; + x
-        mov  di, ax             ; DI = offset of the pixel
+    cmp bx, 0
+    jl .pp_done
+    cmp bx, SCREEN_W
+    jge .pp_done
+    cmp dx, 0
+    jl .pp_done
+    cmp dx, SCREEN_H
+    jge .pp_done
 
-        mov  ax, [bp+4]         ; AL = colour
-        mov  [es:di], al        ; write pixel
+    ; offset = y * 320 + x = (y * 256) + (y * 64) + x
+    mov di, dx
+    shl di, 8
+    shl dx, 6
+    add di, dx
+    add di, bx
 
-        pop  es
-        pop  di
-        pop  bx
-        pop  ax
-        pop  bp
-        ret  6
+    mov es, [fb_seg]
+    mov [es:di], al
 
-; Procedure : FillRect
-; Purpose   : Fill a rectangle in the frame buffer with one colour.
-;             Pixels outside the screen are skipped (clipping).
-; Inputs    : stack: x, y, width, height, colour (words), pushed in
-;             this order. x may be negative.
-; Outputs   : none
-; Registers : none changed. Callee removes 5 parameters (ret 10).
-; Stack     : [bp+12]=x [bp+10]=y [bp+8]=width [bp+6]=height
-;             [bp+4]=colour
+.pp_done:
+    pop es
+    pop di
+    pop dx
+    pop bx
+    pop ax
+    pop bp
+    ret 6
+
+; ------------------------------------------------------------
+; FillRect: draws a filled rectangle into [fb_seg]
+; Stack args:
+;   [bp+12] = x
+;   [bp+10] = y
+;   [bp+8]  = width
+;   [bp+6]  = height
+;   [bp+4]  = color
+;   ret 10
+; ------------------------------------------------------------
 FillRect:
-        push bp
-        mov  bp, sp
-        push ax
-        push bx
-        push cx
-        push dx
-        push si
-        push di
-        push es
+    push bp
+    mov bp, sp
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    push es
 
-        mov  es, [frame_seg]    ; ES -> frame buffer
+    mov bx, [bp + 12]           ; x
+    mov dx, [bp + 10]           ; y
+    mov si, [bp + 8]            ; width
+    mov cx, [bp + 6]            ; height
+    mov al, [bp + 4]            ; color
 
-        mov  dx, [bp+6]         ; DX = rows left to draw
-        mov  si, [bp+10]        ; SI = current y
-.row_loop:
-        cmp  si, SCREEN_H       ; y outside 0..199? (also catches
-        jae  .skip_row          ; negative y)
+    ; Clip top/bottom
+    cmp dx, SCREEN_H
+    jge near .fr_done
+    cmp dx, 0
+    jge .fr_chk_bot
+    add cx, dx
+    xor dx, dx
+.fr_chk_bot:
+    cmp cx, 0
+    jle near .fr_done
+    mov di, dx
+    add di, cx
+    cmp di, SCREEN_H
+    jle .fr_clip_x
+    mov cx, SCREEN_H
+    sub cx, dx
 
-        mov  ax, si
-        shl  ax, 8              ; y * 256
-        mov  bx, si
-        shl  bx, 6              ; y * 64
-        add  bx, ax             ; BX = y * 320
+.fr_clip_x:
+    ; Clip left/right
+    cmp bx, SCREEN_W
+    jge near .fr_done
+    cmp bx, 0
+    jge .fr_chk_right
+    add si, bx
+    xor bx, bx
+.fr_chk_right:
+    cmp si, 0
+    jle near .fr_done
+    mov di, bx
+    add di, si
+    cmp di, SCREEN_W
+    jle .fr_draw
+    mov si, SCREEN_W
+    sub si, bx
 
-        mov  cx, [bp+8]         ; CX = width
-        mov  di, [bp+12]        ; DI = current x
-        mov  al, [bp+4]         ; AL = colour
-.pixel_loop:
-        cmp  di, SCREEN_W       ; x outside 0..319? skip pixel
-        jae  .skip_pixel
-        push di
-        add  di, bx             ; DI = y*320 + x
-        mov  [es:di], al        ; write one pixel
-        pop  di
-.skip_pixel:
-        inc  di                 ; next pixel to the right
-        loop .pixel_loop
-.skip_row:
-        inc  si                 ; next row down
-        dec  dx
-        jnz  .row_loop
+.fr_draw:
+    ; Compute starting offset = y * 320 + x
+    mov di, dx
+    shl di, 8
+    shl dx, 6
+    add di, dx
+    add di, bx
 
-        pop  es
-        pop  di
-        pop  si
-        pop  dx
-        pop  cx
-        pop  bx
-        pop  ax
-        pop  bp
-        ret  10
+    mov es, [fb_seg]
+    cld
+
+.fr_row:
+    push cx
+    push di
+    mov cx, si
+    rep stosb
+    pop di
+    pop cx
+    add di, SCREEN_W
+    loop .fr_row
+
+.fr_done:
+    pop es
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    pop bp
+    ret 10
+
+; ------------------------------------------------------------
+; FlipBackBuffer: copies game area (rows 16..191) from [fb_seg]
+;                 to VGA screen (0A000h) in one burst
+; ------------------------------------------------------------
+FlipBackBuffer:
+    push ax
+    push cx
+    push si
+    push di
+    push ds
+    push es
+
+    mov ax, VIDEO_SEG
+    mov es, ax
+    mov ax, [fb_seg]
+    mov ds, ax
+
+    mov si, HUD_HEIGHT * SCREEN_W       ; row 16 (offset 5120)
+    mov di, si
+    mov cx, (VISIBLE_H - HUD_HEIGHT) * SCREEN_W / 2 ; 176 * 160 words
+    cld
+    rep movsw
+
+    pop es
+    pop ds
+    pop di
+    pop si
+    pop cx
+    pop ax
+    ret
+
+; ------------------------------------------------------------
+; FlipFullBuffer: copies entire 320x200 screen (including HUD)
+;                 from [fb_seg] to VGA screen (0A000h)
+; ------------------------------------------------------------
+FlipFullBuffer:
+    push ax
+    push cx
+    push si
+    push di
+    push ds
+    push es
+
+    mov ax, VIDEO_SEG
+    mov es, ax
+    mov ax, [fb_seg]
+    mov ds, ax
+
+    xor si, si
+    xor di, di
+    mov cx, SCREEN_W * SCREEN_H / 2     ; 32,000 words (64,000 bytes)
+    cld
+    rep movsw
+
+    pop es
+    pop ds
+    pop di
+    pop si
+    pop cx
+    pop ax
+    ret
