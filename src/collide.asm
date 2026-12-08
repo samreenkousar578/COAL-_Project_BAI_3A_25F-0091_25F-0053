@@ -70,6 +70,7 @@ CheckMarioEnemyCollisions:
 
     ; Stomp successful! Defeat enemy, bounce Mario, and award points
     mov byte [si + EN_TYPE], ENEMY_NONE
+    mov byte [need_redraw], 1
     mov word [mario_vy], STOMP_BOUNCE
     mov byte [on_ground], 0
     mov byte [pose], 2
