@@ -3,20 +3,28 @@
 ; Module 11: Enemies (Goombas & Koopas) AI & Background Restore
 ; ============================================================
 
-; Initial enemy placements across the 960px level:
-; Format: db type, dw start_x (pixels), dw start_y (pixels)
+; Initial enemy placements across the 960px level (x = column * 16).
+; Format: db type, dw start_x (pixels), dw start_y (feet, pixels)
+; Level layout used to pick the positions:
+;   pipes  : cols 16-17, 22-23, 38-39  (pixels 256-287, 352-383, 608-639)
+;   pits   : cols 26-27, 44-45         (pixels 416-447, 704-735)
+;   stairs : start at col 48           (pixel 768)
+; FIX: Goomba #2, Goomba #3 and Koopa #2 used to start inside a pipe or
+;      a stair block. Goomba #4 added (manual needs 4 Goombas, 2 Koopas).
 enemy_spawn_table:
     db ENEMY_GOOMBA
     dw 240, 160                 ; Goomba #1 before the first pipe
     db ENEMY_GOOMBA
-    dw 380, 160                 ; Goomba #2 between the two pipes
+    dw 392, 160                 ; Goomba #2 between pipe 2 and the first pit
+    db ENEMY_GOOMBA
+    dw 470, 160                 ; Goomba #3 after the first pit
     db ENEMY_KOOPA
     dw 520, 160                 ; Koopa #1 after the first pit
     db ENEMY_GOOMBA
-    dw 620, 160                 ; Goomba #3 near the second pit
+    dw 660, 160                 ; Goomba #4 before the second pit
     db ENEMY_KOOPA
-    dw 760, 160                 ; Koopa #2 before the final stairs
-ENEMY_SPAWN_COUNT EQU 5
+    dw 744, 160                 ; Koopa #2 between the second pit and the stairs
+ENEMY_SPAWN_COUNT EQU 6
 
 ; ------------------------------------------------------------
 ; Name     : InitEnemies
@@ -111,10 +119,12 @@ UpdateEnemies:
 
     ; Add enemy speed (8.8) using EN_TIMER as subpixel accumulator
     mov ax, [si + EN_SPEED]
-    add [si + EN_TIMER], al     ; add fractional byte
-    mov al, ah
-    xor ah, ah
-    adc ax, 0                   ; whole-pixel step (0 or 1)
+    add [si + EN_TIMER], al     ; add fractional byte -> carry flag = 1 when a whole pixel is due
+    mov al, ah                  ; whole-pixel part of the speed (0 for speeds below 1.0)
+    mov ah, 0                   ; FIX: was "xor ah, ah". XOR clears the carry flag, so the
+                                ;      pixel from the fraction was lost and enemies never moved.
+                                ;      MOV does not touch any flag, so the carry survives.
+    adc ax, 0                   ; add the carry: step is 0 or 1 pixel
     cmp ax, 0
     je near .next_enemy
 
@@ -188,8 +198,8 @@ UpdateEnemies:
 
 ; ------------------------------------------------------------
 ; Name     : EraseEnemies
-; Purpose  : restores the 2x2 map tiles behind each visible
-;            enemy before they move so they leave no trails
+; Purpose  : restores the map tiles behind each visible enemy
+;            before they are drawn again so they leave no trails
 ; ------------------------------------------------------------
 EraseEnemies:
     push ax
@@ -213,11 +223,19 @@ EraseEnemies:
     cmp ax, SCREEN_W
     jge near .ee_next
 
-    ; Redraw the 2x2 tiles around enemy's (EN_X, EN_Y - 16)
+    ; Redraw a 3-column x 2-row block of map tiles around the enemy.
+    ; FIX: it used to redraw only 2 columns starting at the enemy's own
+    ;      tile. An enemy that walks right across a tile border leaves
+    ;      1 pixel in the column to its left, so we start one column
+    ;      further left and redraw 3 columns.
     push cx
     push si
     mov bx, [si + EN_X]
-    shr bx, 4                   ; start col
+    shr bx, 4                   ; enemy's own tile column
+    cmp bx, 0
+    je .ee_col_ok
+    dec bx                      ; FIX: start one column to the left
+.ee_col_ok:
     mov di, [si + EN_Y]
     sub di, 16
     shr di, 4                   ; start row
@@ -233,7 +251,7 @@ EraseEnemies:
     shl dx, 4                   ; screen Y
 
     push bx
-    mov cl, 2                   ; 2 cols
+    mov cl, 3                   ; FIX: 3 cols (was 2)
 .ee_c:
     cmp bx, MAP_COLS
     jge .ee_next_r
@@ -281,7 +299,9 @@ EraseEnemies:
 
 ; ------------------------------------------------------------
 ; Name     : DrawSimpleEnemies
-; Purpose  : draws clean, outlined Goomba and Koopa sprites
+; Purpose  : (NOT USED by the game loop. mario.asm calls DrawEnemies
+;            from sprites.asm instead. Safe to delete.)
+;            draws clean, outlined Goomba and Koopa sprites
 ;            using whole-pixel EN_X and EN_Y coordinates
 ; ------------------------------------------------------------
 DrawSimpleEnemies:
