@@ -18,8 +18,8 @@ CheckPause:
 
     mov al, SC_P
     call IsKeyDown
-    cmp al, 0
-    je .p_not_held              ; P is not pressed right now
+    
+    jz .p_not_held            
 
     cmp byte [p_was_down], 1
     je .cp_done                 ; still holding P from last frame -> ignore
